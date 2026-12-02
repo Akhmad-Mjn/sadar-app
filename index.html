@@ -148,8 +148,8 @@
 </head>
 <body>
 
-<input type="file" id="fileImport" accept=".sadar,.json" style="display:none;" onchange="prosesImportFile(event)">
-<input type="file" id="fileImportDesainExcel" accept=".csv" style="display:none;" onchange="prosesImportExcelCSV(event)">
+<input type="file" id="fileImport" accept=".sadar,.json,application/json,text/plain,*/*" style="display:none;" onchange="prosesImportFile(event)">
+<input type="file" id="fileImportDesainExcel" accept=".csv,text/csv,text/plain,*/*" style="display:none;" onchange="prosesImportExcelCSV(event)">
 
 <div class="navbar">
     <div class="nav-container">
@@ -240,8 +240,9 @@
                     <select id="selectActiveProjectInput" onchange="gantiProyekCepat(this.value)" style="border: none; background: transparent; padding: 4px; font-weight: bold; color: var(--primary); font-size: 14px; outline: none; cursor: pointer; width: 100%;">
                     </select>
                 </div>
-                <div style="display: flex; justify-content: center; gap: 10px; align-items: center; flex-wrap: wrap; width: 100%;">
-                    <span class="subtitle" id="statusBar" style="margin:0; font-size: 13px;">Data Terkumpul: <strong id="countData" style="color: var(--primary);">0</strong></span>
+                <div style="display: flex; justify-content: center; gap: 8px; align-items: center; flex-wrap: wrap; width: 100%;">
+                    <span class="subtitle" id="statusBar" style="margin:0; font-size: 13px; background: white; padding: 5px 12px; border-radius: 16px; border: 1px solid var(--border);">Data Terkumpul: <strong id="countData" style="color: var(--primary);">0</strong></span>
+                    <span id="storageBadge" style="font-size: 11px; font-weight: 700; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 5px 10px; border-radius: 16px;">💾 Memori Besar (IndexedDB)</span>
                     
                     <button type="button" class="btn-success" style="padding: 6px 12px; font-size: 12px;" onclick="klikImport()">📥 Load File</button>
                     
@@ -292,16 +293,174 @@
 
 <script>
     const THEMES = { blue: { primary: '#4338ca', hover: '#3730a3', secondary: '#0ea5e9' }, green: { primary: '#059669', hover: '#047857', secondary: '#10b981' } };
-    
+    const APP_CACHE_VERSION = 'sadar-pro-v26-idb';
+
+    // =========================================================================
+    // INDEXEDDB ENGINE (Kapasitas Besar + Auto-Migrasi dari localStorage)
+    // =========================================================================
+    const IDB_NAME = 'SADAR_PRO_ENTERPRISE_DB';
+    const IDB_VERSION = 1;
+    const IDB_STORE = 'projects_store';
+    let storageEngineType = 'IndexedDB';
+
+    function openSadarDB() {
+        return new Promise((resolve, reject) => {
+            if (!window.indexedDB) {
+                return reject(new Error('IndexedDB tidak didukung browser ini.'));
+            }
+            const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+            req.onupgradeneeded = (e) => {
+                const db = e.target.result;
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+                }
+            };
+            req.onsuccess = (e) => resolve(e.target.result);
+            req.onerror = (e) => reject(e.target.error || new Error('Gagal membuka IndexedDB'));
+        });
+    }
+
+    async function idbGetProjects() {
+        const db = await openSadarDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const store = tx.objectStore(IDB_STORE);
+            const req = store.get('sadarProjectsV4');
+            req.onsuccess = () => resolve(req.result ? req.result.value : null);
+            req.onerror = () => reject(req.error || new Error('Gagal membaca IndexedDB'));
+        });
+    }
+
+    async function idbSetProjects(projectsArray) {
+        const db = await openSadarDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            const store = tx.objectStore(IDB_STORE);
+            const payload = JSON.parse(JSON.stringify(projectsArray));
+            store.put({ key: 'sadarProjectsV4', value: payload, updatedAt: new Date().toISOString() });
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('Transaksi penyimpanan IndexedDB gagal'));
+            tx.onabort = () => reject(tx.error || new Error('Transaksi penyimpanan IndexedDB dibatalkan (kuota penuh)'));
+        });
+    }
+
+    async function updateStorageIndicator() {
+        const badge = document.getElementById('storageBadge');
+        if (!badge) return;
+        try {
+            if (navigator.storage && navigator.storage.estimate) {
+                const est = await navigator.storage.estimate();
+                const usedMB = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
+                const quotaMB = est.quota ? Math.round(est.quota / (1024 * 1024)) : 0;
+                if (quotaMB > 0) {
+                    const pct = ((est.usage || 0) / est.quota) * 100;
+                    badge.innerHTML = `💾 ${storageEngineType}: ${usedMB} MB / ${quotaMB} MB`;
+                    if (pct > 85) {
+                        badge.style.background = '#fef2f2';
+                        badge.style.color = '#b91c1c';
+                        badge.style.borderColor = '#fecaca';
+                    } else {
+                        badge.style.background = '#ecfdf5';
+                        badge.style.color = '#047857';
+                        badge.style.borderColor = '#a7f3d0';
+                    }
+                    return;
+                }
+            }
+        } catch (e) {}
+        badge.innerHTML = `💾 ${storageEngineType} Aktif`;
+    }
+
+    async function simpanKeDatabase() {
+        try {
+            await idbSetProjects(projects);
+            storageEngineType = 'IndexedDB';
+            // Sinkronkan juga ke localStorage hanya jika ukuran masih kecil (< 2.5 MB) sebagai cadangan lapisan kedua
+            try {
+                const jsonStr = JSON.stringify(projects);
+                if (jsonStr.length < 2500000) {
+                    localStorage.setItem('sadarProjectsV4', jsonStr);
+                } else {
+                    localStorage.removeItem('sadarProjectsV4');
+                }
+            } catch (lsErr) {
+                // Abaikan jika localStorage penuh karena IndexedDB sudah berhasil menyimpan
+            }
+            updateStorageIndicator();
+            return true;
+        } catch (idbErr) {
+            // Fallback ke localStorage jika IndexedDB diblokir (mis. mode private ekstrem)
+            try {
+                localStorage.setItem('sadarProjectsV4', JSON.stringify(projects));
+                storageEngineType = 'LocalStorage (Fallback)';
+                updateStorageIndicator();
+                return true;
+            } catch (lsErr) {
+                alert(
+                    "🚨 PERINGATAN KRITIS: GAGAL MENYIMPAN KE MEMORI PERANGKAT!\n\n" +
+                    "Penyebab: Ruang penyimpanan browser penuh atau dibatasi sistem.\n" +
+                    "Data terakhir BELUM TERSIMPAN di memori HP.\n\n" +
+                    "TINDAKAN SEGERA:\n" +
+                    "1. Tekan tombol [📤 Backup] sekarang untuk mengamankan file .sadar ke HP/WhatsApp.\n" +
+                    "2. Jangan tutup halaman ini sebelum file .sadar berhasil diunduh!"
+                );
+                return false;
+            }
+        }
+    }
+
+    async function muatDatabaseAwal() {
+        try {
+            if (navigator.storage && navigator.storage.persist) {
+                navigator.storage.persist().catch(() => {});
+            }
+            let idbData = await idbGetProjects();
+            let lsRaw = null;
+            try { lsRaw = localStorage.getItem('sadarProjectsV4'); } catch (e) {}
+            let lsData = lsRaw ? JSON.parse(lsRaw) : null;
+
+            if (Array.isArray(idbData) && idbData.length > 0) {
+                projects = idbData;
+            } else if (Array.isArray(lsData) && lsData.length > 0) {
+                // Auto-migrasi dari localStorage lama ke IndexedDB
+                projects = lsData;
+                await idbSetProjects(projects);
+            } else {
+                projects = [];
+            }
+            storageEngineType = 'IndexedDB';
+        } catch (err) {
+            try {
+                projects = JSON.parse(localStorage.getItem('sadarProjectsV4')) || [];
+                storageEngineType = 'LocalStorage';
+            } catch (e) {
+                projects = [];
+            }
+        }
+        updateStorageIndicator();
+    }
+
     function updateManifestTheme() {
-        const manifest = { 
-            "name": "SADAR Pro", "short_name": "SADAR", "start_url": "./", "display": "standalone", 
-            "background_color": "#f3f4f6", "theme_color": "#ffffff", 
-            "icons": [ { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }, { "src": "icon.svg", "sizes": "512x512", "type": "image/svg+xml" } ] 
-        };
-        const blob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
-        const manifestElem = document.getElementById('dynamicManifest');
-        if(manifestElem) manifestElem.href = URL.createObjectURL(blob);
+        try {
+            const baseUrl = window.location.href.split('#')[0].split('?')[0];
+            const scopeUrl = baseUrl.substring(0, baseUrl.lastIndexOf('/') + 1) || './';
+            const manifest = { 
+                "name": "SADAR Pro - Dinkes Majene",
+                "short_name": "SADAR Pro",
+                "start_url": baseUrl,
+                "scope": scopeUrl,
+                "display": "standalone", 
+                "background_color": "#f3f4f6",
+                "theme_color": "#ffffff", 
+                "icons": [
+                    { "src": scopeUrl + "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+                    { "src": scopeUrl + "icon.svg", "sizes": "512x512", "type": "image/svg+xml" }
+                ] 
+            };
+            const blob = new Blob([JSON.stringify(manifest)], {type: 'application/json'});
+            const manifestElem = document.getElementById('dynamicManifest');
+            if(manifestElem) manifestElem.href = URL.createObjectURL(blob);
+        } catch (e) {}
     }
 
     function applyTemaTersimpan() {
@@ -327,9 +486,40 @@
     
     applyTemaTersimpan();
 
+    // Service Worker Stabil (Network-First untuk HTML agar tidak pernah force close / cache usang)
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-            const swCode = `self.addEventListener('install', e => self.skipWaiting()); self.addEventListener('activate', e => e.waitUntil(clients.claim())); self.addEventListener('fetch', e => e.respondWith( caches.match(e.request).then(c => c || fetch(e.request).catch(() => caches.match('./'))) ));`;
+            const swCode = `
+                const CACHE_NAME = '${APP_CACHE_VERSION}';
+                self.addEventListener('install', e => { self.skipWaiting(); });
+                self.addEventListener('activate', e => {
+                    e.waitUntil(
+                        caches.keys().then(keys => Promise.all(
+                            keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
+                        )).then(() => self.clients.claim())
+                    );
+                });
+                self.addEventListener('fetch', e => {
+                    if (e.request.method !== 'GET') return;
+                    if (e.request.mode === 'navigate') {
+                        e.respondWith(
+                            fetch(e.request).then(res => {
+                                const copy = res.clone();
+                                caches.open(CACHE_NAME).then(c => c.put(e.request, copy));
+                                return res;
+                            }).catch(() => caches.match(e.request))
+                        );
+                        return;
+                    }
+                    e.respondWith(
+                        caches.match(e.request).then(c => c || fetch(e.request).then(res => {
+                            const copy = res.clone();
+                            caches.open(CACHE_NAME).then(c => c.put(e.request, copy));
+                            return res;
+                        }).catch(() => new Response('', { status: 408 })))
+                    );
+                });
+            `;
             const swBlob = new Blob([swCode], {type: 'text/javascript'});
             navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(() => {});
         });
@@ -359,7 +549,7 @@
 
     let appPin = localStorage.getItem('sadarPin4');
     let isAdminUnlocked = false;
-    let projects = JSON.parse(localStorage.getItem('sadarProjectsV4')) || [];
+    let projects = [];
     let currentProjectId = null;
     let activeProject = null;
     let editIndex = null;
@@ -367,15 +557,14 @@
     let deviceCode = localStorage.getItem('sadarDevCode');
     if(!deviceCode) { deviceCode = Math.random().toString(36).substring(2, 6).toUpperCase(); localStorage.setItem('sadarDevCode', deviceCode); }
 
-    window.onload = function() {
+    window.onload = async function() {
         if (!appPin) { localStorage.setItem('sadarPin4', 'DINKESMAJENE'); appPin = 'DINKESMAJENE'; }
+        await muatDatabaseAwal();
         if (currentProjectId || projects.length > 0) {
             if(!currentProjectId) { currentProjectId = projects[0].id; activeProject = projects[0]; }
             switchTab('input');
         } else { renderDashboard(); }
     }
-
-    function simpanKeLocalStorage() { localStorage.setItem('sadarProjectsV4', JSON.stringify(projects)); }
     
     function resetPin() {
         let inputOld = prompt("⚙️ UBAH / RESET PIN ADMIN\n\nMasukkan PIN Admin saat ini (atau Master Key 'DINKESMAJENE'):");
@@ -408,7 +597,7 @@
         if(!sel) return; sel.innerHTML = '';
         if(projects.length === 0) return;
         projects.forEach(p => {
-            let opt = document.createElement('option'); opt.value = p.id; opt.innerText = p.title;
+            let opt = document.createElement('option'); opt.value = p.id; opt.innerText = `${p.title} (${p.data.length} data)`;
             if(p.id === currentProjectId) opt.selected = true;
             sel.appendChild(opt);
         });
@@ -443,26 +632,56 @@
         let file = event.target.files[0];
         if(!file) return;
         let reader = new FileReader();
-        reader.onload = function(e) {
+        reader.onload = async function(e) {
             try {
-                let imported = JSON.parse(e.target.result);
-                if(!imported.id || !imported.schema) throw new Error();
+                let rawText = (e.target.result || "").replace(/^\uFEFF/, '').trim();
+                let imported = JSON.parse(rawText);
+                if(!imported.id || !imported.schema) throw new Error("Struktur file proyek tidak sesuai.");
+                if(!Array.isArray(imported.data)) imported.data = [];
                 let existingIdx = projects.findIndex(p => p.id === imported.id);
                 
                 if(existingIdx !== -1) {
                     if(confirm(`Proyek "${imported.title}" sudah ada.\n\nKlik [OK] untuk MENGGABUNGKAN data baru ke proyek lama.\nKlik [Batal] untuk opsi lain.`)) {
                         let addedCount = 0;
-                        imported.data.forEach(inRow => { let exists = projects[existingIdx].data.find(exRow => exRow.ID_Responden === inRow.ID_Responden); if(!exists) { projects[existingIdx].data.push(inRow); addedCount++; } });
-                        projects[existingIdx].lastModified = new Date().toISOString(); alert(`✅ Sukses! ${addedCount} data baru ditambahkan.`);
+                        const existingIds = new Set(projects[existingIdx].data.map(exRow => exRow.ID_Responden));
+                        imported.data.forEach(inRow => {
+                            if(!existingIds.has(inRow.ID_Responden)) {
+                                projects[existingIdx].data.push(inRow);
+                                existingIds.add(inRow.ID_Responden);
+                                addedCount++;
+                            }
+                        });
+                        projects[existingIdx].lastModified = new Date().toISOString();
+                        const saved = await simpanKeDatabase();
+                        if (saved) alert(`✅ Sukses! ${addedCount} data baru ditambahkan (Total: ${projects[existingIdx].data.length} data).`);
                     } else {
-                        if(confirm("Apakah Anda ingin MENIMPA proyek lama dengan yang ini?")) { projects[existingIdx] = imported; alert("✅ Proyek ditimpa."); } 
-                        else { imported.id = 'PROJ_' + Date.now(); imported.title += " (Copy)"; projects.push(imported); alert("✅ Disalin sebagai file baru."); }
+                        if(confirm("Apakah Anda ingin MENIMPA proyek lama dengan yang ini?")) {
+                            projects[existingIdx] = imported;
+                            const saved = await simpanKeDatabase();
+                            if (saved) alert("✅ Proyek ditimpa.");
+                        } else {
+                            imported.id = 'PROJ_' + Date.now();
+                            imported.title += " (Copy)";
+                            projects.push(imported);
+                            const saved = await simpanKeDatabase();
+                            if (saved) alert("✅ Disalin sebagai file baru.");
+                        }
                     }
-                } else { projects.push(imported); alert("✅ File Proyek baru dimuat!"); }
+                } else {
+                    projects.push(imported);
+                    const saved = await simpanKeDatabase();
+                    if (saved) alert(`✅ File Proyek baru dimuat! (${imported.data.length} data)`);
+                }
                 
-                simpanKeLocalStorage(); event.target.value = ''; currentProjectId = imported.id; activeProject = projects.find(p => p.id === imported.id);
-                if(isAdminUnlocked) renderDashboard(); else { document.getElementById('displayTitle').innerText = activeProject.title; switchTab('input'); }
-            } catch(err) { alert("File tidak valid."); }
+                event.target.value = '';
+                currentProjectId = imported.id;
+                activeProject = projects.find(p => p.id === imported.id);
+                if(isAdminUnlocked) renderDashboard();
+                else { document.getElementById('displayTitle').innerText = activeProject.title; switchTab('input'); }
+            } catch(err) {
+                alert("❌ File tidak valid atau rusak. Pastikan Anda memilih file .sadar atau .json hasil ekspor SADAR Pro.");
+                event.target.value = '';
+            }
         };
         reader.readAsText(file);
     }
@@ -478,8 +697,8 @@
         if(!activeProject) return;
         let blob = new Blob([JSON.stringify(activeProject)], {type: "application/json"});
         let link = document.createElement("a"); link.href = URL.createObjectURL(blob);
-        link.download = `SADAR_Data_${deviceCode}_${new Date().toISOString().slice(0,10)}.sadar`; link.click();
-        alert("File .sadar berhasil diunduh. Kirimkan ke Admin Pusat.");
+        link.download = `SADAR_Data_${deviceCode}_${activeProject.data.length}data_${new Date().toISOString().slice(0,10)}.sadar`; link.click();
+        alert(`✅ File cadangan berisi ${activeProject.data.length} data berhasil diunduh. Kirimkan ke Admin Pusat.`);
     }
 
     function renderDashboard() {
@@ -488,14 +707,16 @@
         projects.sort((a, b) => new Date(b.lastModified) - new Date(a.lastModified));
         projects.forEach(p => {
             const dateStr = new Date(p.lastModified).toLocaleDateString('id-ID', {day: 'numeric', month: 'short', year:'numeric', hour:'2-digit', minute:'2-digit'});
-            container.innerHTML += `<div class="project-card"><div class="project-info"><h3>${p.title}</h3><div class="project-meta"><span>🕒 ${dateStr}</span><span style="color:var(--primary); font-weight:bold;">👥 ${p.data.length} Data</span></div></div><div class="project-actions"><button class="btn-outline" onclick="bukaProyek('${p.id}')">✏️ Buka</button><button class="btn-dark" onclick="exportProyekSpesifik('${p.id}')">📤 .sadar</button><button class="btn-success" onclick="unduhDataAdmin(\'${p.id}\')">📥 CSV</button><button class="btn-primary" style="background:#25D366; box-shadow: var(--shadow-sm);" onclick="bagikanDataAdmin(\'${p.id}\')">📲 WA/Drive</button><button class="btn-danger" style="flex:0.3; min-width:40px;" onclick="hapusProyek('${p.id}')">🗑️</button></div></div>`;
+            container.innerHTML += `<div class="project-card"><div class="project-info"><h3>${p.title}</h3><div class="project-meta"><span>🕒 ${dateStr}</span><span style="color:var(--primary); font-weight:bold;">👥 ${p.data.length} Data</span></div></div><div class="project-actions"><button class="btn-outline" onclick="bukaProyek('${p.id}')">✏️ Buka</button><button class="btn-dark" onclick="exportProyekSpesifik('${p.id}')">📤 .sadar</button><button class="btn-success" onclick="unduhDataAdmin('${p.id}')">📥 CSV</button><button class="btn-primary" style="background:#25D366; box-shadow: var(--shadow-sm);" onclick="bagikanDataAdmin('${p.id}')">📲 WA/Drive</button><button class="btn-danger" style="flex:0.3; min-width:40px;" onclick="hapusProyek('${p.id}')">🗑️</button></div></div>`;
         });
     }
 
-    function buatProyekBaru() {
+    async function buatProyekBaru() {
         let namaProyek = prompt("Nama Proyek Survei / Kuesioner Baru:"); if(!namaProyek || namaProyek.trim() === "") return;
         let newProject = { id: 'PROJ_' + Date.now(), title: namaProyek, lastModified: new Date().toISOString(), schema: [], data: [] };
-        projects.push(newProject); simpanKeLocalStorage(); bukaProyek(newProject.id);
+        projects.push(newProject);
+        await simpanKeDatabase();
+        bukaProyek(newProject.id);
     }
 
     function bukaProyek(id) {
@@ -504,12 +725,13 @@
         document.getElementById('displayTitle').innerText = activeProject.title; switchTab('builder');
     }
 
-    function hapusProyek(id) {
+    async function hapusProyek(id) {
         let pName = projects.find(p => p.id === id).title;
         if(confirm(`Yakin ingin menghapus permanen proyek "${pName}" beserta semua datanya?`)) { 
             projects = projects.filter(p => p.id !== id); 
             if(currentProjectId === id) { currentProjectId = projects.length > 0 ? projects[0].id : null; activeProject = projects.length > 0 ? projects[0] : null; } 
-            simpanKeLocalStorage(); renderDashboard(); updateSelectActiveProjectInput();
+            await simpanKeDatabase();
+            renderDashboard(); updateSelectActiveProjectInput();
             if (currentProjectId) { renderForm(); evaluasiLogikaLompat(); } 
             else { document.getElementById('emptyInputState').style.display = 'block'; document.getElementById('activeInputState').style.display = 'none'; document.getElementById('dataForm').style.display = 'none'; document.getElementById('displayTitle').innerText = "Sistem Siaga (Standby)"; }
         }
@@ -559,9 +781,8 @@
     function prosesImportExcelCSV(event) {
         let file = event.target.files[0]; if(!file) return;
         let reader = new FileReader();
-        reader.onload = function(e) {
+        reader.onload = async function(e) {
             let content = e.target.result;
-            let separator = content.indexOf(';') > -1 ? ';' : ',';
             let lines = content.split(/\r\n|\n/);
             let rawRows = [];
             
@@ -604,7 +825,9 @@
             });
 
             if(tempSchema.length > 0) {
-                activeProject.schema = tempSchema; simpanKeLocalStorage(); loadBuilderUI();
+                activeProject.schema = tempSchema;
+                await simpanKeDatabase();
+                loadBuilderUI();
                 alert(`✅ Berhasil merakit ${tempSchema.length} pertanyaan lengkap dengan Skip Logic dari file CSV! (Pastikan Anda klik 'Simpan & Terapkan' setelah ini)`);
             } else { alert("❌ File kosong atau format salah."); }
             event.target.value = '';
@@ -612,7 +835,7 @@
         reader.readAsText(file);
     }
 
-    function saveKuesionerSchema() {
+    async function saveKuesionerSchema() {
         let tempSchema = []; let newTitle = document.getElementById('surveyTitle').value || "Proyek Tanpa Judul"; 
         let autoNum = document.getElementById('cfgAutoNumber').checked; let isValid = true;
         document.querySelectorAll('#questionsContainer .build-card').forEach((card, index) => {
@@ -626,7 +849,13 @@
         });
         if (tempSchema.length === 0) return alert("Belum ada instrumen pertanyaan."); if (!isValid) return alert("Pastikan teks pertanyaan & opsi tidak kosong.");
         if(activeProject.data.length > 0 && JSON.stringify(tempSchema.map(q=>q.id)) !== JSON.stringify(activeProject.schema.map(q=>q.id))) { if(!confirm("⚠️ PERINGATAN\nData lama tidak kompatibel dan akan dihapus. Lanjutkan?")) return; activeProject.data = []; }
-        activeProject.schema = tempSchema; activeProject.title = newTitle; activeProject.autoNumbering = autoNum; activeProject.lastModified = new Date().toISOString(); simpanKeLocalStorage(); alert("Desain Kuesioner berhasil dikunci!"); document.getElementById('lblActiveProjectDesign').innerHTML = `📁 Proyek Aktif: <strong>${activeProject.title}</strong>`; document.getElementById('displayTitle').innerText = activeProject.title;
+        activeProject.schema = tempSchema; activeProject.title = newTitle; activeProject.autoNumbering = autoNum; activeProject.lastModified = new Date().toISOString();
+        const saved = await simpanKeDatabase();
+        if (saved) {
+            alert("Desain Kuesioner berhasil dikunci!");
+            document.getElementById('lblActiveProjectDesign').innerHTML = `📁 Proyek Aktif: <strong>${activeProject.title}</strong>`;
+            document.getElementById('displayTitle').innerText = activeProject.title;
+        }
     }
 
     function renderForm() {
@@ -762,22 +991,88 @@
         document.getElementById('btnSubmitData').innerHTML = "Kirim & Simpan Data Baru 🚀"; document.getElementById('btnSubmitData').className = "btn-success btn-lg"; document.getElementById('btnBatalEdit').style.display = 'none'; document.getElementById('editWarning').style.display = 'none'; document.getElementById('core-id').style.borderLeftColor = "var(--success)"; evaluasiLogikaLompat();
     }
 
-    function simpanData() {
-        const form = document.getElementById('dataForm'); let isCheckboxValid = true;
-        activeProject.schema.forEach(q => { if(q.type === 'checkbox' && q.required) { const card = document.getElementById('card-' + q.id); if(card.style.display !== 'none') { const checkboxes = form.querySelectorAll(`input[name="${q.id}"]:checked`); if(checkboxes.length === 0) { alert(`Validasi Gagal: Pertanyaan ${q.id.replace('Q','')} wajib diisi.`); isCheckboxValid = false; } } } });
-        if(!isCheckboxValid) return; if (!form.checkValidity()) { form.reportValidity(); return; }
-        evaluasiLogikaLompat(); const formData = new FormData(form); const data = {}; data["ID_Responden"] = document.getElementById('id_responden').value;
-        activeProject.schema.forEach(q => { const card = document.getElementById('card-' + q.id); if(card.style.display !== 'none') { data[q.id] = formData.getAll(q.id).join("; "); } else { data[q.id] = ""; } });
-        let currentDateTime = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Makassar' }); data["_Audit_Timestamp"] = currentDateTime; data["_Audit_Device"] = navigator.userAgent;
-        if (editIndex !== null) { data["_Audit_Update_Timestamp"] = currentDateTime; activeProject.data[editIndex] = Object.assign(activeProject.data[editIndex], data); alert(`✅ Data ID: ${data["ID_Responden"]} berhasil dikoreksi!`); } 
-        else { activeProject.data.push(data); alert("✅ Data responden baru berhasil disimpan!"); }
-        activeProject.lastModified = new Date().toISOString(); simpanKeLocalStorage(); batalEdit(); window.scrollTo({ top: 0, behavior: 'smooth' });
+    async function simpanData() {
+        const btnSubmit = document.getElementById('btnSubmitData');
+        if (btnSubmit.disabled) return;
+
+        const form = document.getElementById('dataForm');
+        let isCheckboxValid = true;
+        activeProject.schema.forEach(q => {
+            if(q.type === 'checkbox' && q.required) {
+                const card = document.getElementById('card-' + q.id);
+                if(card.style.display !== 'none') {
+                    const checkboxes = form.querySelectorAll(`input[name="${q.id}"]:checked`);
+                    if(checkboxes.length === 0) {
+                        alert(`Validasi Gagal: Pertanyaan ${q.id.replace('Q','')} wajib diisi.`);
+                        isCheckboxValid = false;
+                    }
+                }
+            }
+        });
+        if(!isCheckboxValid) return;
+        if (!form.checkValidity()) { form.reportValidity(); return; }
+
+        btnSubmit.disabled = true;
+        const originalBtnText = btnSubmit.innerHTML;
+        btnSubmit.innerHTML = "⏳ Menyimpan & Memverifikasi...";
+
+        try {
+            evaluasiLogikaLompat();
+            const formData = new FormData(form);
+            const data = {};
+            data["ID_Responden"] = document.getElementById('id_responden').value;
+
+            activeProject.schema.forEach(q => {
+                const card = document.getElementById('card-' + q.id);
+                if(card.style.display !== 'none') { data[q.id] = formData.getAll(q.id).join("; "); }
+                else { data[q.id] = ""; }
+            });
+
+            let currentDateTime = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Makassar' });
+            data["_Audit_Timestamp"] = currentDateTime;
+            data["_Audit_Device"] = navigator.userAgent;
+
+            if (editIndex !== null) {
+                data["_Audit_Update_Timestamp"] = currentDateTime;
+                const backupOldRow = Object.assign({}, activeProject.data[editIndex]);
+                activeProject.data[editIndex] = Object.assign(activeProject.data[editIndex], data);
+                activeProject.lastModified = new Date().toISOString();
+
+                const saved = await simpanKeDatabase();
+                if (!saved) {
+                    activeProject.data[editIndex] = backupOldRow;
+                    return;
+                }
+                alert(`✅ Data ID: ${data["ID_Responden"]} berhasil dikoreksi & terverifikasi di memori!`);
+            } else {
+                activeProject.data.push(data);
+                activeProject.lastModified = new Date().toISOString();
+
+                const saved = await simpanKeDatabase();
+                if (!saved) {
+                    activeProject.data.pop();
+                    return;
+                }
+                alert(`✅ Data responden baru (${data["ID_Responden"]}) berhasil tersimpan & terverifikasi! Total: ${activeProject.data.length} data.`);
+            }
+
+            updateSelectActiveProjectInput();
+            batalEdit();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        } finally {
+            btnSubmit.disabled = false;
+            if (editIndex === null) {
+                btnSubmit.innerHTML = "Kirim & Simpan Data Baru 🚀";
+            } else {
+                btnSubmit.innerHTML = originalBtnText;
+            }
+        }
     }
 
     function unduhDataAdmin(id) {
         let proj = projects.find(p => p.id === id); if(!proj || proj.data.length === 0) return alert("Database proyek ini masih kosong.");
         let headers = ["ID_Responden"]; proj.schema.forEach(q => headers.push(q.varName)); headers.push("_Audit_Timestamp", "_Audit_Update_Timestamp", "_Audit_Device"); 
-        let csv = headers.join(",") + "\n";
+        let csv = "\uFEFF" + headers.join(",") + "\n";
         proj.data.forEach(row => {
             let rowArray = [`"${(row["ID_Responden"] || "").toString().replace(/"/g, '""')}"`];
             proj.schema.forEach(q => { let val = row[q.id] || ""; rowArray.push(`"${val.toString().replace(/"/g, '""')}"`); });
@@ -790,7 +1085,7 @@
     async function bagikanDataAdmin(id) {
         let proj = projects.find(p => p.id === id); if(!proj || proj.data.length === 0) return alert("Database proyek ini masih kosong.");
         let headers = ["ID_Responden"]; proj.schema.forEach(q => headers.push(q.varName)); headers.push("_Audit_Timestamp", "_Audit_Update_Timestamp", "_Audit_Device"); 
-        let csv = headers.join(",") + "\n";
+        let csv = "\uFEFF" + headers.join(",") + "\n";
         proj.data.forEach(row => {
             let rowArray = [`"${(row["ID_Responden"] || "").toString().replace(/"/g, '""')}"`];
             proj.schema.forEach(q => { let val = row[q.id] || ""; rowArray.push(`"${val.toString().replace(/"/g, '""')}"`); });
