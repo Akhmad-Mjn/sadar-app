@@ -122,6 +122,9 @@
         
         #pwaInstallBanner { display: flex; background: linear-gradient(135deg, var(--primary), var(--secondary)); color: white; padding: 16px 20px; border-radius: var(--radius-md); margin-bottom: 20px; align-items: center; justify-content: space-between; font-size: 14px; box-shadow: var(--shadow-md); }
 
+        .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 9999; padding: 16px; overflow-y: auto; box-sizing: border-box; }
+        .modal-box { background: #fff; max-width: 640px; margin: 20px auto; padding: 20px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+
         .app-footer { text-align: center; padding: 24px 15px; font-size: 12px; color: var(--text-muted); border-top: 1px solid var(--border); background: var(--card-bg); margin-top: 50px; }
 
         @media (min-width: 768px) {
@@ -150,6 +153,44 @@
 
 <input type="file" id="fileImport" accept=".sadar,.json,application/json,text/plain,*/*" style="display:none;" onchange="prosesImportFile(event)">
 <input type="file" id="fileImportDesainExcel" accept=".csv,text/csv,text/plain,*/*" style="display:none;" onchange="prosesImportExcelCSV(event)">
+
+<!-- MODAL BACKUP DARURAT (SALIN & RESTORE TEKS JSON) -->
+<div id="modalBackupDarurat" class="modal-overlay">
+    <div class="modal-box" style="border-top: 4px solid #0f766e;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;color:#0f766e;">📋 Backup Darurat (Salin JSON)</h3>
+            <button type="button" class="btn-outline" style="padding:6px 12px;font-size:12px;" onclick="tutupModalBackup()">Tutup</button>
+        </div>
+        <p style="font-size:13px;color:#4b5563;margin-top:0;">
+            Gunakan fitur ini jika tombol unduh file <b>.sadar</b> diblokir oleh browser (seperti Hola). Tekan <b>Salin Semua Teks</b>, lalu tempel ke <b>WhatsApp</b> atau <b>Catatan (Notes)</b>.
+        </p>
+        <div id="infoBackupDarurat" style="font-size:12px;font-weight:600;color:#047857;background:#ecfdf5;padding:8px 12px;border-radius:6px;margin-bottom:10px;"></div>
+        <textarea id="textareaBackupDarurat" rows="9" readonly style="font-family:monospace;font-size:12px;background:#f8fafc;"></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+            <button type="button" class="btn-primary" style="flex:1;" onclick="salinTeksBackup()">📋 Salin Semua Teks</button>
+            <button type="button" class="btn-dark" style="flex:1;" onclick="bukaModalRestoreTeks()">📥 Restore dari Teks</button>
+        </div>
+        <p id="statusSalinBackup" style="font-size:12px;font-weight:600;margin:10px 0 0 0;"></p>
+    </div>
+</div>
+
+<!-- MODAL RESTORE DARI TEKS JSON -->
+<div id="modalRestoreTeks" class="modal-overlay">
+    <div class="modal-box" style="border-top: 4px solid var(--primary);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <h3 style="margin:0;color:var(--primary);">📥 Restore Proyek dari Teks JSON</h3>
+            <button type="button" class="btn-outline" style="padding:6px 12px;font-size:12px;" onclick="tutupModalRestoreTeks()">Tutup</button>
+        </div>
+        <p style="font-size:13px;color:#4b5563;margin-top:0;">
+            Tempelkan (<i>paste</i>) teks JSON hasil Backup Darurat dari Hola Browser ke kotak di bawah, lalu tekan <b>Muat & Simpan Proyek</b>.
+        </p>
+        <textarea id="textareaRestoreTeks" rows="9" placeholder="Tempel teks JSON di sini (dimulai dengan { ... })" style="font-family:monospace;font-size:12px;background:#f8fafc;"></textarea>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+            <button type="button" class="btn-success" style="flex:1;" onclick="prosesRestoreDariTeks()">✅ Muat & Simpan Proyek</button>
+            <button type="button" class="btn-outline" onclick="tutupModalRestoreTeks()">Batal</button>
+        </div>
+    </div>
+</div>
 
 <div class="navbar">
     <div class="nav-container">
@@ -186,6 +227,7 @@
             <div class="dashboard-actions">
                 <button class="btn-outline" onclick="gantiTemaWarna()" title="Ubah Identitas Warna Instansi">🎨 Tema Instansi</button>
                 <button class="btn-outline" onclick="resetPin()">⚙️ PIN</button>
+                <button class="btn-outline" onclick="bukaModalRestoreTeks()">📋 Paste JSON</button>
                 <button class="btn-dark" onclick="klikImport()">📥 Import Data / Proyek</button>
                 <button class="btn-primary" onclick="buatProyekBaru()">+ Proyek Baru</button>
             </div>
@@ -231,7 +273,10 @@
             
             <div id="emptyInputState" style="text-align:center; padding:50px 20px; background:white; border-radius:12px; border:1px dashed var(--border); margin-top: 20px;">
                 <p style="color:var(--text-muted); margin-bottom: 20px; font-size: 14px;">Belum ada proyek yang aktif di layar ini.<br>Silakan muat file proyek dari Administrator Anda.</p>
-                <button class="btn-dark btn-lg" style="width: auto;" onclick="klikImport()">📥 Load File (.sadar)</button>
+                <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+                    <button class="btn-dark btn-lg" style="width: auto;" onclick="klikImport()">📥 Load File (.sadar)</button>
+                    <button class="btn-outline btn-lg" style="width: auto;" onclick="bukaModalRestoreTeks()">📋 Restore dari Teks</button>
+                </div>
             </div>
 
             <div id="activeInputState" style="display: none; flex-direction: column; align-items: center; gap: 12px; margin-top: 15px;">
@@ -245,9 +290,9 @@
                     <span id="storageBadge" style="font-size: 11px; font-weight: 700; color: #047857; background: #ecfdf5; border: 1px solid #a7f3d0; padding: 5px 10px; border-radius: 16px;">💾 Memori Besar (IndexedDB)</span>
                     
                     <button type="button" class="btn-success" style="padding: 6px 12px; font-size: 12px;" onclick="klikImport()">📥 Load File</button>
-                    
                     <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="bukaDaftarResponden()" title="Butuh PIN Admin">🔒 Koreksi</button>
                     <button type="button" class="btn-dark" style="padding: 6px 12px; font-size: 12px;" onclick="exportProyekAktif()">📤 Backup</button>
+                    <button type="button" style="padding: 6px 12px; font-size: 12px; background:#0f766e; color:white;" onclick="bukaBackupDarurat()">📋 Salin JSON</button>
                 </div>
             </div>
         </div>
@@ -293,7 +338,7 @@
 
 <script>
     const THEMES = { blue: { primary: '#4338ca', hover: '#3730a3', secondary: '#0ea5e9' }, green: { primary: '#059669', hover: '#047857', secondary: '#10b981' } };
-    const APP_CACHE_VERSION = 'sadar-pro-v26-idb';
+    const APP_CACHE_VERSION = 'sadar-pro-v27-backup';
 
     // =========================================================================
     // INDEXEDDB ENGINE (Kapasitas Besar + Auto-Migrasi dari localStorage)
@@ -375,7 +420,6 @@
         try {
             await idbSetProjects(projects);
             storageEngineType = 'IndexedDB';
-            // Sinkronkan juga ke localStorage hanya jika ukuran masih kecil (< 2.5 MB) sebagai cadangan lapisan kedua
             try {
                 const jsonStr = JSON.stringify(projects);
                 if (jsonStr.length < 2500000) {
@@ -383,13 +427,10 @@
                 } else {
                     localStorage.removeItem('sadarProjectsV4');
                 }
-            } catch (lsErr) {
-                // Abaikan jika localStorage penuh karena IndexedDB sudah berhasil menyimpan
-            }
+            } catch (lsErr) {}
             updateStorageIndicator();
             return true;
         } catch (idbErr) {
-            // Fallback ke localStorage jika IndexedDB diblokir (mis. mode private ekstrem)
             try {
                 localStorage.setItem('sadarProjectsV4', JSON.stringify(projects));
                 storageEngineType = 'LocalStorage (Fallback)';
@@ -401,8 +442,8 @@
                     "Penyebab: Ruang penyimpanan browser penuh atau dibatasi sistem.\n" +
                     "Data terakhir BELUM TERSIMPAN di memori HP.\n\n" +
                     "TINDAKAN SEGERA:\n" +
-                    "1. Tekan tombol [📤 Backup] sekarang untuk mengamankan file .sadar ke HP/WhatsApp.\n" +
-                    "2. Jangan tutup halaman ini sebelum file .sadar berhasil diunduh!"
+                    "1. Tekan tombol [📋 Salin JSON] sekarang untuk mengamankan data ke WhatsApp/Catatan.\n" +
+                    "2. Jangan tutup halaman ini sebelum data berhasil diamankan!"
                 );
                 return false;
             }
@@ -422,7 +463,6 @@
             if (Array.isArray(idbData) && idbData.length > 0) {
                 projects = idbData;
             } else if (Array.isArray(lsData) && lsData.length > 0) {
-                // Auto-migrasi dari localStorage lama ke IndexedDB
                 projects = lsData;
                 await idbSetProjects(projects);
             } else {
@@ -438,6 +478,130 @@
             }
         }
         updateStorageIndicator();
+    }
+
+    // =========================================================================
+    // FITUR BACKUP DARURAT (SALIN JSON & RESTORE DARI TEKS)
+    // =========================================================================
+    function bukaBackupDarurat(projectId) {
+        let targetProj = projectId ? projects.find(p => p.id === projectId) : activeProject;
+        if (!targetProj) {
+            alert("Belum ada proyek yang aktif untuk dibackup.");
+            return;
+        }
+        const jsonStr = JSON.stringify(targetProj);
+        document.getElementById('infoBackupDarurat').innerText = `Proyek: ${targetProj.title} | Total: ${targetProj.data.length} data | Ukuran: ${(jsonStr.length / 1024).toFixed(1)} KB`;
+        document.getElementById('textareaBackupDarurat').value = jsonStr;
+        document.getElementById('statusSalinBackup').innerText = '';
+        document.getElementById('modalBackupDarurat').style.display = 'block';
+    }
+
+    function tutupModalBackup() {
+        document.getElementById('modalBackupDarurat').style.display = 'none';
+    }
+
+    function salinTeksBackup() {
+        const textarea = document.getElementById('textareaBackupDarurat');
+        const status = document.getElementById('statusSalinBackup');
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, 9999999);
+
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(textarea.value)
+                .then(() => {
+                    status.style.color = '#047857';
+                    status.innerText = '✅ Berhasil disalin! Segera tempel (Paste) ke WhatsApp atau Catatan (Notes).';
+                })
+                .catch(() => fallbackCopyText(status));
+        } else {
+            fallbackCopyText(status);
+        }
+    }
+
+    function fallbackCopyText(statusEl) {
+        try {
+            const ok = document.execCommand('copy');
+            if (ok) {
+                statusEl.style.color = '#047857';
+                statusEl.innerText = '✅ Berhasil disalin! Segera tempel (Paste) ke WhatsApp atau Catatan (Notes).';
+            } else {
+                statusEl.style.color = '#b45309';
+                statusEl.innerText = '⚠️ Browser memblokir salin otomatis. Tekan tahan teks di atas → Pilih Semua → Salin.';
+            }
+        } catch (e) {
+            statusEl.style.color = '#b45309';
+            statusEl.innerText = '⚠️ Browser memblokir salin otomatis. Tekan tahan teks di atas → Pilih Semua → Salin.';
+        }
+    }
+
+    function bukaModalRestoreTeks() {
+        document.getElementById('modalBackupDarurat').style.display = 'none';
+        document.getElementById('textareaRestoreTeks').value = '';
+        document.getElementById('modalRestoreTeks').style.display = 'block';
+    }
+
+    function tutupModalRestoreTeks() {
+        document.getElementById('modalRestoreTeks').style.display = 'none';
+    }
+
+    async function prosesRestoreDariTeks() {
+        const rawText = (document.getElementById('textareaRestoreTeks').value || '').replace(/^\uFEFF/, '').trim();
+        if (!rawText) {
+            alert("Kotak teks masih kosong. Tempelkan teks JSON terlebih dahulu.");
+            return;
+        }
+        try {
+            const imported = JSON.parse(rawText);
+            await gabungAtauSimpanProyekImport(imported);
+            tutupModalRestoreTeks();
+        } catch (err) {
+            alert("❌ Format teks JSON tidak valid atau terpotong.\nPastikan seluruh teks dari tanda { sampai } ikut tersalin.");
+        }
+    }
+
+    async function gabungAtauSimpanProyekImport(imported) {
+        if (!imported.id || !imported.schema) throw new Error("Struktur file proyek tidak sesuai.");
+        if (!Array.isArray(imported.data)) imported.data = [];
+        let existingIdx = projects.findIndex(p => p.id === imported.id);
+        
+        if (existingIdx !== -1) {
+            if (confirm(`Proyek "${imported.title}" sudah ada.\n\nKlik [OK] untuk MENGGABUNGKAN data baru ke proyek lama.\nKlik [Batal] untuk opsi lain.`)) {
+                let addedCount = 0;
+                const existingIds = new Set(projects[existingIdx].data.map(exRow => exRow.ID_Responden));
+                imported.data.forEach(inRow => {
+                    if (!existingIds.has(inRow.ID_Responden)) {
+                        projects[existingIdx].data.push(inRow);
+                        existingIds.add(inRow.ID_Responden);
+                        addedCount++;
+                    }
+                });
+                projects[existingIdx].lastModified = new Date().toISOString();
+                const saved = await simpanKeDatabase();
+                if (saved) alert(`✅ Sukses! ${addedCount} data baru ditambahkan (Total: ${projects[existingIdx].data.length} data).`);
+            } else {
+                if (confirm("Apakah Anda ingin MENIMPA proyek lama dengan yang ini?")) {
+                    projects[existingIdx] = imported;
+                    const saved = await simpanKeDatabase();
+                    if (saved) alert("✅ Proyek ditimpa.");
+                } else {
+                    imported.id = 'PROJ_' + Date.now();
+                    imported.title += " (Copy)";
+                    projects.push(imported);
+                    const saved = await simpanKeDatabase();
+                    if (saved) alert("✅ Disalin sebagai file baru.");
+                }
+            }
+        } else {
+            projects.push(imported);
+            const saved = await simpanKeDatabase();
+            if (saved) alert(`✅ File Proyek baru dimuat! (${imported.data.length} data)`);
+        }
+
+        currentProjectId = imported.id;
+        activeProject = projects.find(p => p.id === imported.id);
+        if (isAdminUnlocked) renderDashboard();
+        else { document.getElementById('displayTitle').innerText = activeProject.title; switchTab('input'); }
     }
 
     function updateManifestTheme() {
@@ -486,7 +650,6 @@
     
     applyTemaTersimpan();
 
-    // Service Worker Stabil (Network-First untuk HTML agar tidak pernah force close / cache usang)
     if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
             const swCode = `
@@ -636,48 +799,8 @@
             try {
                 let rawText = (e.target.result || "").replace(/^\uFEFF/, '').trim();
                 let imported = JSON.parse(rawText);
-                if(!imported.id || !imported.schema) throw new Error("Struktur file proyek tidak sesuai.");
-                if(!Array.isArray(imported.data)) imported.data = [];
-                let existingIdx = projects.findIndex(p => p.id === imported.id);
-                
-                if(existingIdx !== -1) {
-                    if(confirm(`Proyek "${imported.title}" sudah ada.\n\nKlik [OK] untuk MENGGABUNGKAN data baru ke proyek lama.\nKlik [Batal] untuk opsi lain.`)) {
-                        let addedCount = 0;
-                        const existingIds = new Set(projects[existingIdx].data.map(exRow => exRow.ID_Responden));
-                        imported.data.forEach(inRow => {
-                            if(!existingIds.has(inRow.ID_Responden)) {
-                                projects[existingIdx].data.push(inRow);
-                                existingIds.add(inRow.ID_Responden);
-                                addedCount++;
-                            }
-                        });
-                        projects[existingIdx].lastModified = new Date().toISOString();
-                        const saved = await simpanKeDatabase();
-                        if (saved) alert(`✅ Sukses! ${addedCount} data baru ditambahkan (Total: ${projects[existingIdx].data.length} data).`);
-                    } else {
-                        if(confirm("Apakah Anda ingin MENIMPA proyek lama dengan yang ini?")) {
-                            projects[existingIdx] = imported;
-                            const saved = await simpanKeDatabase();
-                            if (saved) alert("✅ Proyek ditimpa.");
-                        } else {
-                            imported.id = 'PROJ_' + Date.now();
-                            imported.title += " (Copy)";
-                            projects.push(imported);
-                            const saved = await simpanKeDatabase();
-                            if (saved) alert("✅ Disalin sebagai file baru.");
-                        }
-                    }
-                } else {
-                    projects.push(imported);
-                    const saved = await simpanKeDatabase();
-                    if (saved) alert(`✅ File Proyek baru dimuat! (${imported.data.length} data)`);
-                }
-                
+                await gabungAtauSimpanProyekImport(imported);
                 event.target.value = '';
-                currentProjectId = imported.id;
-                activeProject = projects.find(p => p.id === imported.id);
-                if(isAdminUnlocked) renderDashboard();
-                else { document.getElementById('displayTitle').innerText = activeProject.title; switchTab('input'); }
             } catch(err) {
                 alert("❌ File tidak valid atau rusak. Pastikan Anda memilih file .sadar atau .json hasil ekspor SADAR Pro.");
                 event.target.value = '';
@@ -686,19 +809,31 @@
         reader.readAsText(file);
     }
 
+    function unduhBlobAman(blob, fileName) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => {
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }, 1500);
+    }
+
     function exportProyekSpesifik(id) {
         let p = projects.find(x => x.id === id); if(!p) return;
         let blob = new Blob([JSON.stringify(p)], {type: "application/json"});
-        let link = document.createElement("a"); link.href = URL.createObjectURL(blob);
-        link.download = `SADAR_${p.title.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0,10)}.sadar`; link.click();
+        unduhBlobAman(blob, `SADAR_${p.title.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0,10)}.sadar`);
     }
 
     function exportProyekAktif() {
         if(!activeProject) return;
         let blob = new Blob([JSON.stringify(activeProject)], {type: "application/json"});
-        let link = document.createElement("a"); link.href = URL.createObjectURL(blob);
-        link.download = `SADAR_Data_${deviceCode}_${activeProject.data.length}data_${new Date().toISOString().slice(0,10)}.sadar`; link.click();
-        alert(`✅ File cadangan berisi ${activeProject.data.length} data berhasil diunduh. Kirimkan ke Admin Pusat.`);
+        unduhBlobAman(blob, `SADAR_Data_${deviceCode}_${activeProject.data.length}data_${new Date().toISOString().slice(0,10)}.sadar`);
+        alert(`✅ Perintah unduh dikirim (${activeProject.data.length} data).\n\nJika file tidak muncul di Download, tekan tombol [📋 Salin JSON] lalu tempel ke WhatsApp/Catatan.`);
     }
 
     function renderDashboard() {
@@ -707,7 +842,7 @@
         projects.sort((a, b) => new Date(b.lastModified) - new Date(a.lastModified));
         projects.forEach(p => {
             const dateStr = new Date(p.lastModified).toLocaleDateString('id-ID', {day: 'numeric', month: 'short', year:'numeric', hour:'2-digit', minute:'2-digit'});
-            container.innerHTML += `<div class="project-card"><div class="project-info"><h3>${p.title}</h3><div class="project-meta"><span>🕒 ${dateStr}</span><span style="color:var(--primary); font-weight:bold;">👥 ${p.data.length} Data</span></div></div><div class="project-actions"><button class="btn-outline" onclick="bukaProyek('${p.id}')">✏️ Buka</button><button class="btn-dark" onclick="exportProyekSpesifik('${p.id}')">📤 .sadar</button><button class="btn-success" onclick="unduhDataAdmin('${p.id}')">📥 CSV</button><button class="btn-primary" style="background:#25D366; box-shadow: var(--shadow-sm);" onclick="bagikanDataAdmin('${p.id}')">📲 WA/Drive</button><button class="btn-danger" style="flex:0.3; min-width:40px;" onclick="hapusProyek('${p.id}')">🗑️</button></div></div>`;
+            container.innerHTML += `<div class="project-card"><div class="project-info"><h3>${p.title}</h3><div class="project-meta"><span>🕒 ${dateStr}</span><span style="color:var(--primary); font-weight:bold;">👥 ${p.data.length} Data</span></div></div><div class="project-actions"><button class="btn-outline" onclick="bukaProyek('${p.id}')">✏️ Buka</button><button class="btn-dark" onclick="exportProyekSpesifik('${p.id}')">📤 .sadar</button><button style="background:#0f766e;color:white;" onclick="bukaBackupDarurat('${p.id}')">📋 JSON</button><button class="btn-success" onclick="unduhDataAdmin('${p.id}')">📥 CSV</button><button class="btn-primary" style="background:#25D366; box-shadow: var(--shadow-sm);" onclick="bagikanDataAdmin('${p.id}')">📲 WA</button><button class="btn-danger" style="flex:0.3; min-width:40px;" onclick="hapusProyek('${p.id}')">🗑️</button></div></div>`;
         });
     }
 
@@ -1079,7 +1214,8 @@
             rowArray.push(`"${(row["_Audit_Timestamp"] || "").toString()}"`); rowArray.push(`"${(row["_Audit_Update_Timestamp"] || "").toString()}"`); rowArray.push(`"${(row["_Audit_Device"] || "").toString().replace(/"/g, '""')}"`);
             csv += rowArray.join(",") + "\n";
         });
-        const link = document.createElement("a"); const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' }); link.href = URL.createObjectURL(blob); link.download = `SADAR_Lengkap_${proj.title.replace(/\s+/g, '_')}.csv`; link.click();
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        unduhBlobAman(blob, `SADAR_Lengkap_${proj.title.replace(/\s+/g, '_')}.csv`);
     }
 
     async function bagikanDataAdmin(id) {
